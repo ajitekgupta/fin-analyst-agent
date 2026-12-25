@@ -1,0 +1,25 @@
+metrics:
+  gross_margin:
+    description: "Gross Profit as a percentage of Revenue"
+    formula_sql: "ROUND((gross_profit / NULLIF(revenue, 0)) * 100, 2)"
+    unit: "%"
+
+  operating_margin:
+    description: "Operating Income as a percentage of Revenue"
+    formula_sql: "ROUND((operating_income / NULLIF(revenue, 0)) * 100, 2)"
+    unit: "%"
+
+  net_margin:
+    description: "Net Income as a percentage of Revenue"
+    formula_sql: "ROUND((net_income / NULLIF(revenue, 0)) * 100, 2)"
+    unit: "%"
+
+  free_cash_flow:
+    description: "Operating Cash Flow minus Capital Expenditures"
+    formula_sql: "(operating_cash_flow - ABS(COALESCE(capex, 0)))"
+    unit: "USD"
+
+  rd_pct_of_revenue:
+    description: "R&D Expense as a percentage of Revenue"
+    formula_sql: "ROUND((rd_expense / NULLIF(revenue, 0)) * 100, 2)"
+    unit: "%"
