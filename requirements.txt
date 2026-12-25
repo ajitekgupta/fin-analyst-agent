@@ -1,0 +1,16 @@
+edgartools
+duckdb
+pandas
+plotly
+pyyaml
+pydantic>=2.0
+chromadb
+rank-bm25
+flashrank
+fastmcp
+langgraph
+langchain-openai
+langchain-google-genai
+python-dotenv
+streamlit
+pytest
