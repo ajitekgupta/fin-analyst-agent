@@ -14,3 +14,4 @@ langchain-google-genai
 python-dotenv
 streamlit
 pytest
+tokenizers<1
