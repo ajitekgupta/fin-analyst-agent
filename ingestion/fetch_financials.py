@@ -1,0 +1,131 @@
+import os
+import duckdb
+from dotenv import load_dotenv
+from edgar import Company, set_identity
+from contracts import TICKERS
+
+load_dotenv()
+set_identity(os.getenv("EDGAR_IDENTITY"))
+
+DB_PATH = "data/finance.duckdb"
+
+
+def safe_call(obj, method_name):
+    """Safely call an edgartools financial helper method, returning None if unavailable."""
+    try:
+        fn = getattr(obj, method_name, None)
+        if callable(fn):
+            val = fn()
+            return float(val) if val is not None else None
+    except Exception:
+        return None
+    return None
+
+
+def extract_quarter_label(period_date: str) -> tuple[int, str]:
+    """Derive fiscal_year and approximate quarter (Q1-Q4) from a YYYY-MM-DD period end date."""
+    year = int(period_date[:4])
+    month = int(period_date[5:7])
+    if month <= 3:
+        quarter = "Q1"
+    elif month <= 6:
+        quarter = "Q2"
+    elif month <= 9:
+        quarter = "Q3"
+    else:
+        quarter = "Q4"
+    return year, quarter
+
+
+def init_db(con: duckdb.DuckDBPyConnection):
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS companies (
+            ticker VARCHAR PRIMARY KEY,
+            name VARCHAR,
+            cik VARCHAR
+        );
+    """)
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS quarterly_financials (
+            ticker VARCHAR,
+            fiscal_year INTEGER,
+            fiscal_quarter VARCHAR,
+            period_end_date DATE,
+            filing_date DATE,
+            revenue DOUBLE,
+            gross_profit DOUBLE,
+            operating_income DOUBLE,
+            net_income DOUBLE,
+            rd_expense DOUBLE,
+            operating_cash_flow DOUBLE,
+            capex DOUBLE,
+            total_assets DOUBLE,
+            total_liabilities DOUBLE,
+            PRIMARY KEY (ticker, period_end_date)
+        );
+    """)
+
+
+def ingest():
+    con = duckdb.connect(DB_PATH)
+    init_db(con)
+
+    for ticker in TICKERS:
+        print(f"Fetching {ticker}...")
+        company = Company(ticker)
+        con.execute(
+            "INSERT OR REPLACE INTO companies VALUES (?, ?, ?)",
+            [ticker, company.name, str(company.cik)],
+        )
+
+        # Pull the latest 8 quarterly 10-Q filings
+        filings = company.get_filings(form="10-Q").head(8)
+        for filing in filings:
+            try:
+                fin = filing.obj().financials
+                period_end = str(filing.period_of_report or filing.filing_date)
+                fiscal_year, fiscal_quarter = extract_quarter_label(period_end)
+
+                revenue = safe_call(fin, "get_revenue")
+                gross_profit = safe_call(fin, "get_gross_profit")
+                operating_income = safe_call(fin, "get_operating_income")
+                net_income = safe_call(fin, "get_net_income")
+                rd_expense = safe_call(fin, "get_research_and_development")
+                ocf = safe_call(fin, "get_operating_cash_flow")
+                capex = safe_call(fin, "get_capital_expenditures")
+                assets = safe_call(fin, "get_total_assets")
+                liabilities = safe_call(fin, "get_total_liabilities")
+
+                con.execute(
+                    """
+                    INSERT OR REPLACE INTO quarterly_financials VALUES (
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    )
+                    """,
+                    [
+                        ticker,
+                        fiscal_year,
+                        fiscal_quarter,
+                        period_end,
+                        str(filing.filing_date),
+                        revenue,
+                        gross_profit,
+                        operating_income,
+                        net_income,
+                        rd_expense,
+                        ocf,
+                        capex,
+                        assets,
+                        liabilities,
+                    ],
+                )
+            except Exception as e:
+                print(f"  Skipped {ticker} {filing.filing_date}: {e}")
+
+    count = con.execute("SELECT COUNT(*) FROM quarterly_financials").fetchone()[0]
+    print(f"\nDone! Stored {count} quarterly rows in {DB_PATH}.")
+    con.close()
+
+
+if __name__ == "__main__":
+    ingest()
