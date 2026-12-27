@@ -1,4 +1,5 @@
 import json
+from agent.sandbox import run_sandboxed_python
 from dotenv import load_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
 from agent.schemas import CriticVerdict, QueryPlan
@@ -31,7 +32,9 @@ def sql_node(state: AnalystState) -> dict:
     schema = get_database_schema()
     sql_prompt = (
         "You are a DuckDB SQL expert. Write a single valid, read-only SELECT query "
-        "to answer the subquestion using ONLY the schema below. Return ONLY raw SQL with no markdown.\n\n"
+        "to answer the subquestion using ONLY the schema below. Return ONLY raw SQL with no markdown.\n"
+        "IMPORTANT: If gross_margin is NULL or missing, compute it as "
+        "COALESCE(gross_margin, ROUND(gross_profit * 100.0 / NULLIF(revenue, 0), 2)) AS gross_margin.\n\n"
         f"Schema:\n{schema}\n\n"
         f"Tickers: {plan.get('tickers')}\n"
         f"Fiscal Years: {plan.get('fiscal_years')}\n"
@@ -60,16 +63,43 @@ def rag_node(state: AnalystState) -> dict:
 
     return {"rag_chunks": all_chunks}
 
-
 def python_node(state: AnalystState) -> dict:
     sql_results = state.get("sql_results")
     if not sql_results:
         return {"python_output": None, "chart_json": None}
 
-    # Optional: wire your agent/sandbox.py execution here once SQL + RAG flow is verified
-    return {"python_output": json.dumps(sql_results.get("result"), indent=2), "chart_json": None}
+    raw_res = sql_results.get("result")
+    rows = raw_res.get("rows", []) if isinstance(raw_res, dict) else []
+    if not rows:
+        return {"python_output": json.dumps(raw_res, indent=2), "chart_json": None}
 
+    code_prompt = (
+        "You are a Python financial analyst. A pandas DataFrame named `df` is ALREADY loaded "
+        "with the SQL rows below. `pd`, `np`, `px` (plotly.express), and `go` (plotly.graph_objects) "
+        "are ALREADY imported.\n"
+        "Write short Python code that:\n"
+        "1. Computes any helpful summary stats and assigns a concise dict or string to `result`.\n"
+        "2. Builds a clean Plotly chart comparing the data and assigns it to `fig`.\n"
+        "Return ONLY raw Python code with no markdown fences and no forbidden imports.\n\n"
+        f"User Question: {state['user_query']}\n"
+        f"Columns: {list(rows[0].keys())}\n"
+        f"Sample Rows (first 5): {json.dumps(rows[:5])}"
+    )
+    code = fast_llm.invoke(code_prompt).text.strip()
+    code = code.removeprefix("```python").removeprefix("```").removesuffix("```").strip()
 
+    sandbox_res = run_sandboxed_python(code=code, rows=rows)
+    if sandbox_res.get("success"):
+        output = sandbox_res.get("result")
+        return {
+            "python_output": json.dumps(output, indent=2, default=str) if output is not None else json.dumps(rows, indent=2),
+            "chart_json": sandbox_res.get("chart_json"),
+        }
+
+    return {
+        "python_output": f"Sandbox fallback (error: {sandbox_res.get('error')})\n" + json.dumps(rows, indent=2),
+        "chart_json": None,
+    }
 def synthesizer_node(state: AnalystState) -> dict:
     feedback = (state.get("critic_verdict") or {}).get("feedback", "")
     retry_note = f"\n\nPrevious Critic Feedback (FIX THIS): {feedback}" if feedback and feedback != "Approved" else ""
