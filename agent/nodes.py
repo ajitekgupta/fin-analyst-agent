@@ -33,8 +33,8 @@ def sql_node(state: AnalystState) -> dict:
     sql_prompt = (
         "You are a DuckDB SQL expert. Write a single valid, read-only SELECT query "
         "to answer the subquestion using ONLY the schema below. Return ONLY raw SQL with no markdown.\n"
-        "IMPORTANT: If gross_margin is NULL or missing, compute it as "
-        "COALESCE(gross_margin, ROUND(gross_profit * 100.0 / NULLIF(revenue, 0), 2)) AS gross_margin.\n\n"
+        "IMPORTANT: Compute gross margin as "
+        "ROUND(gross_profit * 100.0 / NULLIF(revenue, 0), 2) AS gross_margin.\n\n"
         f"Schema:\n{schema}\n\n"
         f"Tickers: {plan.get('tickers')}\n"
         f"Fiscal Years: {plan.get('fiscal_years')}\n"
@@ -44,6 +44,19 @@ def sql_node(state: AnalystState) -> dict:
     query = query.removeprefix("```sql").removeprefix("```").removesuffix("```").strip()
 
     result = run_readonly_sql(query)
+
+    # Self-correct once if DuckDB returns a syntax or binder error
+    if not result.get("success") and result.get("error"):
+        fix_prompt = (
+            f"The following DuckDB SQL query failed:\n{query}\n\n"
+            f"Error: {result['error']}\n\n"
+            f"Schema:\n{schema}\n\n"
+            "Return ONLY the corrected read-only SELECT query with no markdown fences."
+        )
+        query = fast_llm.invoke(fix_prompt).text.strip()
+        query = query.removeprefix("```sql").removeprefix("```").removesuffix("```").strip()
+        result = run_readonly_sql(query)
+
     return {"sql_results": {"query": query, "result": result}}
 
 

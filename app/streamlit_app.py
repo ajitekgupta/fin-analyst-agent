@@ -108,15 +108,18 @@ for msg in st.session_state.messages:
 user_input = st.chat_input("Ask about NVDA, AAPL, MSFT, GOOGL, or AMD...")
 prompt = st.session_state.pending_prompt or user_input
 st.session_state.pending_prompt = None
-
 if prompt:
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
         st.markdown(prompt)
 
     with st.chat_message("assistant"):
-        with st.spinner("Running SQL, searching 10-K filings, generating chart & verifying..."):
-            res = app.invoke({"user_query": prompt, "retry_count": 0})
+        try:
+            with st.spinner("Running SQL, searching 10-K filings, generating chart & verifying..."):
+                res = app.invoke({"user_query": prompt, "retry_count": 0})
+        except Exception as e:
+            st.error(f"Something went wrong while processing your query: {e}")
+            st.stop()
 
         answer = res.get("draft_answer", "No response generated.")
         chart_json = res.get("chart_json")

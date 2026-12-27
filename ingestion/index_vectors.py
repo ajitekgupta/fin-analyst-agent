@@ -1,3 +1,4 @@
+from functools import lru_cache
 import json
 from pathlib import Path
 import chromadb
@@ -7,6 +8,17 @@ from rank_bm25 import BM25Okapi
 CHUNKS_PATH = Path("data/processed/chunks.json")
 CHROMA_PATH = "data/chroma_db"
 COLLECTION_NAME = "sec_filings"
+
+
+@lru_cache(maxsize=1)
+def get_chroma_collection():
+    client = chromadb.PersistentClient(path=CHROMA_PATH)
+    return client.get_collection(name=COLLECTION_NAME)
+
+
+@lru_cache(maxsize=1)
+def get_reranker():
+    return Ranker(model_name="ms-marco-MiniLM-L-12-v2")
 
 
 def build_index():
@@ -36,12 +48,12 @@ def build_index():
                 for c in batch
             ],
         )
+    get_chroma_collection.cache_clear()
     print(f"Indexed {len(chunks)} chunks into ChromaDB at {CHROMA_PATH}.")
 
 
 def hybrid_search(query: str, ticker: str, fiscal_year: int | None = None, top_k: int = 5) -> list[dict]:
-    client = chromadb.PersistentClient(path=CHROMA_PATH)
-    collection = client.get_collection(name=COLLECTION_NAME)
+    collection = get_chroma_collection()
 
     where_filter = {"ticker": ticker}
     if fiscal_year:
@@ -70,7 +82,7 @@ def hybrid_search(query: str, ticker: str, fiscal_year: int | None = None, top_k
     if not candidates:
         return []
 
-    ranker = Ranker(model_name="ms-marco-MiniLM-L-12-v2")
+    ranker = get_reranker()
     passages = [{"id": cid, "text": c["text"], "meta": c} for cid, c in candidates.items()]
     reranked = ranker.rerank(RerankRequest(query=query, passages=passages))
 
