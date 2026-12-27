@@ -54,10 +54,12 @@ def rag_node(state: AnalystState) -> dict:
 
     tickers = plan.get("tickers") or []
     subq = plan.get("rag_subquestion") or state["user_query"]
+    fiscal_years = plan.get("fiscal_years") or []
+    target_year = fiscal_years[0] if len(fiscal_years) == 1 else None
     all_chunks = []
 
     for ticker in tickers:
-        res = search_filings(query=subq, ticker=ticker, top_k=3)
+        res = search_filings(query=subq, ticker=ticker, fiscal_year=target_year, top_k=3)
         if res.get("success"):
             all_chunks.extend(res.get("chunks", []))
 

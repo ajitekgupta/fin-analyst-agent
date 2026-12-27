@@ -60,21 +60,28 @@ def safe_call(obj, method_name):
     except Exception:
         return None
     return None
+FISCAL_YEAR_END_MONTH = {
+    "NVDA": 1,   # Ends late January
+    "MSFT": 6,   # Ends June 30
+    "AAPL": 9,   # Ends late September
+    "GOOGL": 12, # Ends December 31
+    "AMD": 12,   # Ends late December
+}
 
 
-def extract_quarter_label(period_date: str) -> tuple[int, str]:
-    """Derive fiscal_year and approximate quarter (Q1-Q4) from a YYYY-MM-DD period end date."""
+def extract_quarter_label(ticker: str, period_date: str) -> tuple[int, str]:
+    """Compute true fiscal_year and fiscal_quarter (Q1-Q4) using each company's fiscal calendar."""
     year = int(period_date[:4])
     month = int(period_date[5:7])
-    if month <= 3:
-        quarter = "Q1"
-    elif month <= 6:
-        quarter = "Q2"
-    elif month <= 9:
-        quarter = "Q3"
-    else:
-        quarter = "Q4"
-    return year, quarter
+    fy_end = FISCAL_YEAR_END_MONTH.get(ticker.upper(), 12)
+
+    # Months elapsed since the end of the previous fiscal year (1 to 12)
+    months_into_fy = (month - fy_end - 1) % 12 + 1
+    quarter_num = (months_into_fy - 1) // 3 + 1
+
+    # If the period is after the fiscal year-end month, it belongs to the NEXT fiscal year
+    fiscal_year = year + 1 if (fy_end != 12 and month > fy_end) else year
+    return fiscal_year, f"Q{quarter_num}"
 
 
 def init_db(con: duckdb.DuckDBPyConnection):
@@ -124,7 +131,7 @@ def ingest():
             try:
                 fin = filing.obj().financials
                 period_end = str(filing.period_of_report or filing.filing_date)
-                fiscal_year, fiscal_quarter = extract_quarter_label(period_end)
+                fiscal_year, fiscal_quarter = extract_quarter_label(ticker, period_end)
 
                 revenue = safe_call(fin, "get_revenue")
                 gross_profit = extract_gross_profit(fin, revenue)

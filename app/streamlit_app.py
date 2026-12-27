@@ -125,7 +125,12 @@ if prompt:
             "sql_results": res.get("sql_results"),
             "rag_chunks_count": len(res.get("rag_chunks") or []),
         }
-
+        verdict = res.get("critic_verdict") or {}
+        if verdict.get("is_verified") is False:
+            st.warning(
+                f"⚠️ **Unverified Response:** The Critic agent could not fully verify all claims after retries. "
+                f"Feedback: {verdict.get('feedback', 'Check Audit Trail for details.')}"
+            )
         st.markdown(answer)
         if chart_json:
             st.plotly_chart(pio.from_json(chart_json), use_container_width=True)
