@@ -15,14 +15,22 @@ strong_llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite")
 
 def planner_node(state: AnalystState) -> dict:
     planner = fast_llm.with_structured_output(QueryPlan)
+
+    history = state.get("chat_history") or []
+    history_text = "\n".join(
+        f"{m['role'].upper()}: {m['content'][:300]}" for m in history[-4:]
+    )
+
     prompt = (
         "You are a financial research planner. Break the user's question into "
-        "tickers, fiscal years, and whether SQL (numbers) and/or RAG (10-K commentary) are needed.\n\n"
+        "tickers, fiscal years, and whether SQL (numbers) and/or RAG (10-K commentary) are needed. "
+        "Use the recent conversation to resolve follow-up references like 'them', 'it', or 'add MSFT'.\n\n"
+        f"Recent Conversation:\n{history_text or 'None'}\n\n"
         f"User Question: {state['user_query']}"
     )
+
     plan = planner.invoke(prompt)
     return {"plan": plan.model_dump()}
-
 
 def sql_node(state: AnalystState) -> dict:
     plan = state.get("plan") or {}

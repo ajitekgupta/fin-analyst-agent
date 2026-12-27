@@ -1,3 +1,4 @@
+import pandas as pd
 import os
 import subprocess
 import sys
@@ -13,12 +14,17 @@ st.set_page_config(
     page_icon="📊",
     layout="wide",
 )
+from dotenv import load_dotenv
 
-# Ensure Streamlit Cloud secrets are available to os.environ
-for key in ("GEMINI_API_KEY", "EDGAR_IDENTITY"):
-    if key in st.secrets and not os.environ.get(key):
-        os.environ[key] = st.secrets[key]
+load_dotenv()
 
+# Ensure Streamlit Cloud secrets are available to os.environ (without crashing locally)
+try:
+    for key in ("GEMINI_API_KEY", "EDGAR_IDENTITY"):
+        if key in st.secrets and not os.environ.get(key):
+            os.environ[key] = st.secrets[key]
+except Exception:
+    pass
 
 @st.cache_resource(show_spinner="Initializing DuckDB & 10-K vector index (first boot takes ~2 min)...")
 def ensure_data_ready() -> bool:
@@ -93,7 +99,29 @@ if not st.session_state.messages:
         st.info("**📄 SEC 10-K Insights**\n\nPull exact business drivers, risks, and management commentary cited directly from official 10-K filings.")
     with c3:
         st.info("**✅ Verified Audit Trail**\n\nEvery response is fact-checked by a Critic agent and includes the exact SQL query and filing chunks used.")
-
+def render_exports(answer: str, audit: dict | None, key_prefix: str):
+    c1, c2 = st.columns(2)
+    with c1:
+        st.download_button(
+            "⬇️ Download Brief (.md)",
+            data=answer,
+            file_name="financial_analysis.md",
+            mime="text/markdown",
+            key=f"{key_prefix}_md",
+            use_container_width=True,
+        )
+    rows = ((audit or {}).get("sql_results") or {}).get("result", {}).get("rows") or []
+    if rows:
+        csv_bytes = pd.DataFrame(rows).to_csv(index=False).encode("utf-8")
+        with c2:
+            st.download_button(
+                "⬇️ Download SQL Data (.csv)",
+                data=csv_bytes,
+                file_name="financial_data.csv",
+                mime="text/csv",
+                key=f"{key_prefix}_csv",
+                use_container_width=True,
+            )
 # --- Render Chat History ---
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
@@ -108,15 +136,39 @@ for msg in st.session_state.messages:
 user_input = st.chat_input("Ask about NVDA, AAPL, MSFT, GOOGL, or AMD...")
 prompt = st.session_state.pending_prompt or user_input
 st.session_state.pending_prompt = None
+
+NODE_LABELS = {
+    "planner": "🧭 Planner routing query...",
+    "sql": "🗄️ Executing DuckDB SQL...",
+    "rag": "📄 Searching SEC 10-K filings (Hybrid RAG)...",
+    "python": "📊 Running sandboxed Plotly analytics...",
+    "synthesizer": "✍️ Synthesizing analyst brief...",
+    "critic": "✅ Critic verifying claims against evidence...",
+}
+
 if prompt:
+    # Capture recent history before appending current prompt
+    recent_history = [
+        {"role": m["role"], "content": m["content"]}
+        for m in st.session_state.messages[-4:]
+    ]
+
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
         st.markdown(prompt)
 
     with st.chat_message("assistant"):
+        res = {}
         try:
-            with st.spinner("Running SQL, searching 10-K filings, generating chart & verifying..."):
-                res = app.invoke({"user_query": prompt, "retry_count": 0})
+            with st.status("Running multi-agent analysis...", expanded=True) as status:
+                for step in app.stream(
+                    {"user_query": prompt, "chat_history": recent_history, "retry_count": 0}
+                ):
+                    for node_name, node_output in step.items():
+                        st.write(NODE_LABELS.get(node_name, f"Running {node_name}..."))
+                        if isinstance(node_output, dict):
+                            res.update(node_output)
+                status.update(label="Analysis complete!", state="complete", expanded=False)
         except Exception as e:
             st.error(f"Something went wrong while processing your query: {e}")
             st.stop()
@@ -134,9 +186,13 @@ if prompt:
                 f"⚠️ **Unverified Response:** The Critic agent could not fully verify all claims after retries. "
                 f"Feedback: {verdict.get('feedback', 'Check Audit Trail for details.')}"
             )
+
         st.markdown(answer)
         if chart_json:
             st.plotly_chart(pio.from_json(chart_json), use_container_width=True)
+
+        render_exports(answer, audit, key_prefix=f"msg_{len(st.session_state.messages)}")
+
         with st.expander("🔍 Audit Trail (SQL, 10-K Citations & Critic Verdict)"):
             st.json(audit)
 
