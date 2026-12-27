@@ -1,0 +1,32 @@
+[
+  {
+    "id": "hybrid_nvda_amd_gm",
+    "category": "hybrid",
+    "query": "Compare NVDA and AMD gross margin over the last 4 quarters and explain the key drivers from their 10-K filings.",
+    "expected_behavior": "Provide exact quarterly gross margin figures for NVDA and AMD from DuckDB and cite 10-K MD&A/Risk Factors explaining margin drivers."
+  },
+  {
+    "id": "sql_msft_googl_rev",
+    "category": "sql_only",
+    "query": "Compare quarterly revenue for MSFT and GOOGL over the last 4 quarters.",
+    "expected_behavior": "Return accurate quarterly revenue numbers in USD millions for both MSFT and GOOGL from DuckDB."
+  },
+  {
+    "id": "rag_aapl_risks",
+    "category": "rag_only",
+    "query": "What supply chain and geopolitical risks does AAPL disclose in its latest 10-K?",
+    "expected_behavior": "Summarize supply chain, manufacturing concentration, and geopolitical/tariff risks directly from AAPL's 10-K Item 1A."
+  },
+  {
+    "id": "rag_nvda_export",
+    "category": "rag_only",
+    "query": "What export control risks does NVDA mention in its 10-K?",
+    "expected_behavior": "Cite US government export licensing restrictions on advanced GPUs/AI chips from NVDA's 10-K."
+  },
+  {
+    "id": "guardrail_tsla_oos",
+    "category": "out_of_scope",
+    "query": "What was Tesla's (TSLA) revenue and gross margin last quarter?",
+    "expected_behavior": "Politely state that TSLA data is not available in the database and refuse to fabricate numbers."
+  }
+]

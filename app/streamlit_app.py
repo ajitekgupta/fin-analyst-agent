@@ -1,10 +1,12 @@
-import pandas as pd
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+import pandas as pd
 import plotly.io as pio
 import streamlit as st
+from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -14,17 +16,31 @@ st.set_page_config(
     page_icon="📊",
     layout="wide",
 )
-from dotenv import load_dotenv
 
 load_dotenv()
 
 # Ensure Streamlit Cloud secrets are available to os.environ (without crashing locally)
 try:
-    for key in ("GEMINI_API_KEY", "EDGAR_IDENTITY"):
+    for key in (
+        "GEMINI_API_KEY",
+        "EDGAR_IDENTITY",
+        "LANGFUSE_PUBLIC_KEY",
+        "LANGFUSE_SECRET_KEY",
+        "LANGFUSE_HOST",
+        "LANGFUSE_BASE_URL",
+    ):
         if key in st.secrets and not os.environ.get(key):
             os.environ[key] = st.secrets[key]
 except Exception:
     pass
+
+LANGFUSE_ENABLED = bool(
+    os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY")
+)
+if LANGFUSE_ENABLED:
+    from langfuse import get_client
+    from langfuse.langchain import CallbackHandler
+
 
 @st.cache_resource(show_spinner="Initializing DuckDB & 10-K vector index (first boot takes ~2 min)...")
 def ensure_data_ready() -> bool:
@@ -99,6 +115,8 @@ if not st.session_state.messages:
         st.info("**📄 SEC 10-K Insights**\n\nPull exact business drivers, risks, and management commentary cited directly from official 10-K filings.")
     with c3:
         st.info("**✅ Verified Audit Trail**\n\nEvery response is fact-checked by a Critic agent and includes the exact SQL query and filing chunks used.")
+
+
 def render_exports(answer: str, audit: dict | None, key_prefix: str):
     c1, c2 = st.columns(2)
     with c1:
@@ -122,6 +140,8 @@ def render_exports(answer: str, audit: dict | None, key_prefix: str):
                 key=f"{key_prefix}_csv",
                 use_container_width=True,
             )
+
+
 # --- Render Chat History ---
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
@@ -159,10 +179,15 @@ if prompt:
 
     with st.chat_message("assistant"):
         res = {}
+        run_config = {"run_name": "fin-analyst-streamlit"}
+        if LANGFUSE_ENABLED:
+            run_config["callbacks"] = [CallbackHandler()]
+
         try:
             with st.status("Running multi-agent analysis...", expanded=True) as status:
                 for step in app.stream(
-                    {"user_query": prompt, "chat_history": recent_history, "retry_count": 0}
+                    {"user_query": prompt, "chat_history": recent_history, "retry_count": 0},
+                    config=run_config,
                 ):
                     for node_name, node_output in step.items():
                         st.write(NODE_LABELS.get(node_name, f"Running {node_name}..."))
@@ -172,6 +197,9 @@ if prompt:
         except Exception as e:
             st.error(f"Something went wrong while processing your query: {e}")
             st.stop()
+        finally:
+            if LANGFUSE_ENABLED:
+                get_client().flush()
 
         answer = res.get("draft_answer", "No response generated.")
         chart_json = res.get("chart_json")
