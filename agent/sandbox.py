@@ -1,5 +1,6 @@
 import ast
 import json
+import os
 import subprocess
 import sys
 from typing import Any
@@ -17,9 +18,15 @@ ALLOWED_MODULES = {
 
 FORBIDDEN_CALLS = {"open", "exec", "eval", "compile", "__import__", "input", "breakpoint"}
 
+FORBIDDEN_ATTRS = {
+    "read_csv", "read_table", "read_fwf", "read_json", "read_parquet",
+    "read_pickle", "read_excel", "read_html", "read_xml", "read_sql",
+    "to_csv", "to_json", "to_parquet", "to_pickle", "to_excel",
+}
+
 
 def validate_python_code(code: str) -> tuple[bool, str]:
-    """Parse code with AST and block unsafe imports or dangerous built-in calls."""
+    """Parse code with AST and block unsafe imports, file I/O, or dangerous calls."""
     try:
         tree = ast.parse(code)
     except SyntaxError as e:
@@ -39,8 +46,11 @@ def validate_python_code(code: str) -> tuple[bool, str]:
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in FORBIDDEN_CALLS:
                 return False, f"Forbidden function call: '{node.func.id}()'"
-            if isinstance(node.func, ast.Attribute) and node.func.attr.startswith("__"):
-                return False, f"Forbidden dunder attribute access: '{node.func.attr}'"
+            if isinstance(node.func, ast.Attribute):
+                if node.func.attr.startswith("__"):
+                    return False, f"Forbidden dunder attribute access: '{node.func.attr}'"
+                if node.func.attr in FORBIDDEN_ATTRS:
+                    return False, f"Forbidden I/O method: '.{node.func.attr}()'"
 
     return True, "OK"
 
@@ -50,7 +60,7 @@ def run_sandboxed_python(
     rows: list[dict[str, Any]] | None = None,
     timeout_sec: int = 5,
 ) -> dict[str, Any]:
-    """Execute AST-validated Python in an isolated subprocess with a strict timeout."""
+    """Execute AST-validated Python in an isolated subprocess with no secrets."""
     is_valid, reason = validate_python_code(code)
     if not is_valid:
         return {
@@ -60,7 +70,6 @@ def run_sandboxed_python(
             "error": f"Blocked by AST guardrail: {reason}",
         }
 
-    # Wrapper script executed inside the isolated subprocess
     runner = f"""
 import json, sys
 import pandas as pd
@@ -79,6 +88,13 @@ chart_json = fig.to_json() if fig is not None and hasattr(fig, "to_json") else N
 print("__SANDBOX_OUTPUT__" + json.dumps({{"result": result, "chart_json": chart_json}}, default=str))
 """
 
+    minimal_env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": "/tmp",
+    }
+    if os.name == "nt" and "SYSTEMROOT" in os.environ:
+        minimal_env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+
     try:
         proc = subprocess.run(
             [sys.executable, "-c", runner],
@@ -86,6 +102,7 @@ print("__SANDBOX_OUTPUT__" + json.dumps({{"result": result, "chart_json": chart_
             capture_output=True,
             text=True,
             timeout=timeout_sec,
+            env=minimal_env,
         )
     except subprocess.TimeoutExpired:
         return {

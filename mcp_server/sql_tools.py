@@ -84,7 +84,8 @@ def run_readonly_sql(query: str) -> dict:
         ).model_dump()
 
     try:
-        con = duckdb.connect(str(DB_PATH), read_only=True)
+        con = duckdb.connect(DB_PATH,read_only=True,config={"enable_external_access": False},
+)
         df = con.execute(result).df()
         con.close()
 
