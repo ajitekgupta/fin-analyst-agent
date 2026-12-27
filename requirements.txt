@@ -16,4 +16,4 @@ streamlit
 pytest
 tokenizers<1yfinance
 langfuse
-deepeval
+
