@@ -8,8 +8,48 @@ load_dotenv()
 set_identity(os.getenv("EDGAR_IDENTITY"))
 
 DB_PATH = "data/finance.duckdb"
+def extract_gross_profit(fin, revenue: float | None) -> float | None:
+    """Extract gross profit from edgartools income statement DataFrame."""
+    gp = safe_call(fin, "get_gross_profit")
+    if gp is not None:
+        return gp
 
+    try:
+        df = fin.income_statement().to_dataframe()
+        # Period value columns are ISO dates like '2026-10-25'
+        date_cols = [c for c in df.columns if str(c).startswith("20")]
+        if not date_cols:
+            return None
+        latest_col = date_cols[0]
 
+        # 1. Match standardized XBRL concept first (most reliable across companies)
+        if "standard_concept" in df.columns:
+            gp_rows = df[df["standard_concept"] == "GrossProfit"]
+            if not gp_rows.empty:
+                val = gp_rows.iloc[0][latest_col]
+                if val is not None and val == val:
+                    return float(val)
+
+        # 2. Match label text ("Gross profit" / "Gross margin")
+        if "label" in df.columns:
+            labels = df["label"].astype(str).str.lower()
+            gp_rows = df[labels.str.contains("gross profit|gross margin", regex=True, na=False)]
+            if not gp_rows.empty:
+                val = gp_rows.iloc[0][latest_col]
+                if val is not None and val == val:
+                    return float(val)
+
+            # 3. Fallback: revenue - cost of revenue / cost of sales
+            if revenue is not None:
+                cor_rows = df[labels.str.contains("cost of revenue|cost of sales|cost of goods", regex=True, na=False)]
+                if not cor_rows.empty:
+                    cor = cor_rows.iloc[0][latest_col]
+                    if cor is not None and cor == cor:
+                        return float(revenue) - abs(float(cor))
+    except Exception:
+        return None
+
+    return None
 def safe_call(obj, method_name):
     """Safely call an edgartools financial helper method, returning None if unavailable."""
     try:
@@ -87,7 +127,7 @@ def ingest():
                 fiscal_year, fiscal_quarter = extract_quarter_label(period_end)
 
                 revenue = safe_call(fin, "get_revenue")
-                gross_profit = safe_call(fin, "get_gross_profit")
+                gross_profit = extract_gross_profit(fin, revenue)
                 operating_income = safe_call(fin, "get_operating_income")
                 net_income = safe_call(fin, "get_net_income")
                 rd_expense = safe_call(fin, "get_research_and_development")
