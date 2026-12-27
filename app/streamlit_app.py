@@ -2,6 +2,41 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import os
+import subprocess
+import sys
+from pathlib import Path
+import streamlit as st
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+# Ensure Streamlit Cloud secrets are available to os.environ (for edgartools & Gemini)
+for key in ("GEMINI_API_KEY", "EDGAR_IDENTITY"):
+    if key in st.secrets and not os.environ.get(key):
+        os.environ[key] = st.secrets[key]
+
+
+@st.cache_resource(show_spinner="Initializing DuckDB & 10-K vector index (first boot takes ~2 min)...")
+def ensure_data_ready() -> bool:
+    data_dir = ROOT / "data"
+    data_dir.mkdir(exist_ok=True)
+
+    has_duckdb = any(data_dir.glob("*.duckdb"))
+    has_chroma = (data_dir / "chroma_db").exists() and any((data_dir / "chroma_db").iterdir())
+
+    if not has_duckdb:
+        subprocess.run([sys.executable, "-m", "ingestion.fetch_financials"], cwd=ROOT, check=True)
+
+    if not has_chroma:
+        if not (data_dir / "processed" / "chunks.json").exists():
+            subprocess.run([sys.executable, "-m", "ingestion.parse_documents"], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, "-m", "ingestion.index_vectors"], cwd=ROOT, check=True)
+
+    return True
+
+
+ensure_data_ready()
 import plotly.io as pio
 import streamlit as st
 from agent.graph import app
