@@ -12,3 +12,4 @@ class AnalystState(TypedDict, total=False):
     draft_answer: str | None
     critic_verdict: dict | None
     retry_count: int
+    market_data: list[dict] | None

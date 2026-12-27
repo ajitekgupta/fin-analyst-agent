@@ -177,6 +177,7 @@ if prompt:
         chart_json = res.get("chart_json")
         audit = {
             "critic_verdict": res.get("critic_verdict"),
+            "market_data": res.get("market_data"),
             "sql_results": res.get("sql_results"),
             "rag_chunks_count": len(res.get("rag_chunks") or []),
         }

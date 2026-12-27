@@ -1,4 +1,5 @@
 import json
+from mcp_server.market_tools import get_live_market_data
 from agent.sandbox import run_sandboxed_python
 from dotenv import load_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -133,33 +134,44 @@ def python_node(state: AnalystState) -> dict:
 def synthesizer_node(state: AnalystState) -> dict:
     feedback = (state.get("critic_verdict") or {}).get("feedback", "")
     retry_note = f"\n\nPrevious Critic Feedback (FIX THIS): {feedback}" if feedback and feedback != "Approved" else ""
+    tickers = (state.get("plan") or {}).get("tickers") or []
+    market_data = []
+    for t in tickers:
+        m = get_live_market_data(t)
+        if m.get("success"):
+            market_data.append(m)
 
     prompt = (
         "You are an institutional financial analyst. Answer the user's question using ONLY "
-        "the provided SQL results, Python output, and 10-K RAG chunks. Cite every qualitative claim "
-        "with [TICKER FYXXXX Section] and never invent numbers.\n\n"
+        "the provided SQL results, Python output, 10-K RAG chunks, and Live Market Data. "
+        "Cite every qualitative claim with [TICKER FYXXXX Section] and never invent numbers.\n"
+        "If Live Market Data is non-empty, ALWAYS include a brief **Live Valuation Snapshot** "
+        "section at the end listing each ticker's Current Price, Market Cap, and Trailing P/E.\n\n"
         f"User Question: {state['user_query']}\n\n"
         f"SQL Results: {state.get('sql_results')}\n\n"
         f"Python Output: {state.get('python_output')}\n\n"
-        f"RAG Chunks: {state.get('rag_chunks')}"
+        f"RAG Chunks: {state.get('rag_chunks')}\n\n"
+        f"Live Market Data:\n{market_data}\n\n"
         f"{retry_note}"
     )
     draft = strong_llm.invoke(prompt).text.strip()
-    return {"draft_answer": draft}
+    return {"draft_answer": draft, "market_data": market_data}
 
 
 def critic_node(state: AnalystState) -> dict:
     critic = strong_llm.with_structured_output(CriticVerdict)
     prompt = (
         "You are a strict financial fact-checker. Verify the draft answer against ONLY the provided "
-        "SQL results, Python output, and RAG chunks. Reject if any number is invented or lacks evidence.\n\n"
+        "SQL results, Python output, RAG chunks, and Live Market Data. Reject if any number is invented or lacks evidence.\n\n"
         f"SQL Results: {state.get('sql_results')}\n"
         f"Python Output: {state.get('python_output')}\n"
         f"RAG Chunks: {state.get('rag_chunks')}\n"
-        f"Draft Answer: {state.get('draft_answer')}"
+        f"Live Market Data: {state.get('market_data')}\n\n"
+        f"Draft Answer:\n{state.get('draft_answer')}"
     )
     verdict = critic.invoke(prompt)
     return {
         "critic_verdict": verdict.model_dump(),
         "retry_count": state.get("retry_count", 0) + (0 if verdict.is_verified else 1),
     }
+
