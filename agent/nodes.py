@@ -1,12 +1,16 @@
+import json
 from dotenv import load_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
 from agent.schemas import CriticVerdict, QueryPlan
 from agent.state import AnalystState
+from mcp_server.rag_tools import search_filings
+from mcp_server.sql_tools import get_database_schema, run_readonly_sql
 
 load_dotenv()
 
-fast_llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0)
-strong_llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0)
+fast_llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite")
+strong_llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite")
+
 
 def planner_node(state: AnalystState) -> dict:
     planner = fast_llm.with_structured_output(QueryPlan)
@@ -17,6 +21,71 @@ def planner_node(state: AnalystState) -> dict:
     )
     plan = planner.invoke(prompt)
     return {"plan": plan.model_dump()}
+
+
+def sql_node(state: AnalystState) -> dict:
+    plan = state.get("plan") or {}
+    if not plan.get("needs_sql"):
+        return {"sql_results": None}
+
+    schema = get_database_schema()
+    sql_prompt = (
+        "You are a DuckDB SQL expert. Write a single valid, read-only SELECT query "
+        "to answer the subquestion using ONLY the schema below. Return ONLY raw SQL with no markdown.\n\n"
+        f"Schema:\n{schema}\n\n"
+        f"Tickers: {plan.get('tickers')}\n"
+        f"Fiscal Years: {plan.get('fiscal_years')}\n"
+        f"Subquestion: {plan.get('sql_subquestion') or state['user_query']}"
+    )
+    query = fast_llm.invoke(sql_prompt).text.strip()
+    query = query.removeprefix("```sql").removeprefix("```").removesuffix("```").strip()
+
+    result = run_readonly_sql(query)
+    return {"sql_results": {"query": query, "result": result}}
+
+
+def rag_node(state: AnalystState) -> dict:
+    plan = state.get("plan") or {}
+    if not plan.get("needs_rag"):
+        return {"rag_chunks": []}
+
+    tickers = plan.get("tickers") or []
+    subq = plan.get("rag_subquestion") or state["user_query"]
+    all_chunks = []
+
+    for ticker in tickers:
+        res = search_filings(query=subq, ticker=ticker, top_k=3)
+        if res.get("success"):
+            all_chunks.extend(res.get("chunks", []))
+
+    return {"rag_chunks": all_chunks}
+
+
+def python_node(state: AnalystState) -> dict:
+    sql_results = state.get("sql_results")
+    if not sql_results:
+        return {"python_output": None, "chart_json": None}
+
+    # Optional: wire your agent/sandbox.py execution here once SQL + RAG flow is verified
+    return {"python_output": json.dumps(sql_results.get("result"), indent=2), "chart_json": None}
+
+
+def synthesizer_node(state: AnalystState) -> dict:
+    feedback = (state.get("critic_verdict") or {}).get("feedback", "")
+    retry_note = f"\n\nPrevious Critic Feedback (FIX THIS): {feedback}" if feedback and feedback != "Approved" else ""
+
+    prompt = (
+        "You are an institutional financial analyst. Answer the user's question using ONLY "
+        "the provided SQL results, Python output, and 10-K RAG chunks. Cite every qualitative claim "
+        "with [TICKER FYXXXX Section] and never invent numbers.\n\n"
+        f"User Question: {state['user_query']}\n\n"
+        f"SQL Results: {state.get('sql_results')}\n\n"
+        f"Python Output: {state.get('python_output')}\n\n"
+        f"RAG Chunks: {state.get('rag_chunks')}"
+        f"{retry_note}"
+    )
+    draft = strong_llm.invoke(prompt).text.strip()
+    return {"draft_answer": draft}
 
 
 def critic_node(state: AnalystState) -> dict:
