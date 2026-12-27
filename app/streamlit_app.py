@@ -81,7 +81,7 @@ with st.sidebar:
         st.rerun()
 
 # --- Main Header ---
-st.title("📊 Financial & Earnings Analyst")
+st.title("Financial & Earnings Analyst")
 st.caption("Ask quantitative, qualitative, or comparison questions backed by SEC 10-Q & 10-K filings.")
 
 # --- Welcome Screen (shown only when chat is empty) ---
